@@ -1,0 +1,366 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+# ==============================================================================
+# 1. GENERAL SETTINGS
+# ==============================================================================
+language: en-US # Language used for all review comments and summaries
+# Controls the writing style and focus of CodeRabbit's responses
+tone_instructions: >
+  Be direct, concise, and technical. Skip pleasantries. Prioritize correctness,
+  concurrency safety, error handling, security, and maintainability.
+early_access: true # Opt into experimental/beta CodeRabbit features
+enable_free_tier: true # Fall back to free-tier features (e.g., summaries) if not on a paid plan
+inheritance: false # Inherit and merge settings from an org-level .coderabbit.yaml
+
+# ==============================================================================
+# 2. VERIFY (Automated Sandbox Verification)
+# ==============================================================================
+verify:
+  auto_verify:
+    enabled: true # Automatically spin up a sandbox to build/test PRs
+    # Only verify PRs matching these labels ('!' excludes a label)
+    labels:
+      - "verify"
+      - "!skip-verify"
+    auto_pause_after_verified_commits: 2 # Pause auto-verification after N verified commits to save resources
+
+# ==============================================================================
+# 3. REVIEWS
+# ==============================================================================
+reviews:
+  # --- Behavior & Risk ---
+  profile: chill # Balanced review feedback
+  # Criteria used to flag a PR as high merge risk
+  merge_risk_instructions: >
+    Flag PRs as high merge risk if they modify authentication/authorization,
+    database schemas or migrations, concurrency primitives, external API contracts,
+    payment/billing logic, or CI/CD deployment workflows.
+  # Criteria used to evaluate and flag security risks
+  security_risk_instructions: >
+    Treat all external HTTP/gRPC inputs, headers, and query parameters as untrusted.
+    Enforce strict tenant isolation, parameterized SQL queries, constant-time secret
+    comparisons, and zero leakage of PII or credentials in logs or error responses.
+  # Glob patterns to include or exclude ('!') files from review (skips generated/vendored code)
+  path_filters:
+    - "!**/*.pb.go"
+    - "!**/*.gen.go"
+    - "!**/*_string.go"
+    - "!**/mock_*.go"
+    - "!**/*_mock.go"
+    - "!**/mocks/**"
+    - "!vendor/**"
+    - "!**/go.sum"
+  # Targeted review guidelines applied only when matching file paths are modified
+  path_instructions:
+    - path: "**/*.go"
+      instructions: >
+        Prioritize reviews in this order:
+        1. Correctness: verify edge cases, nil-pointer dereferences, zero-value behavior, slice/map mutations, and off-by-one or boundary bugs.
+        2. Concurrency safety: verify goroutines have clear termination paths (no leaks), check for data races on shared state, ensure proper mutex/channel/WaitGroup usage, and propagate context.Context as the first parameter on I/O and blocking calls.
+        3. Error handling: ensure all errors are checked, wrapped with %w for context, never silently swallowed, and that resources (HTTP response bodies, sql.Rows, files, tickers) are always closed.
+        4. Security: validate untrusted inputs, enforce parameterized queries, prevent secret/PII leakage in logs or errors, and flag insecure crypto or auth flaws.
+        5. Maintainability: enforce idiomatic Go, small focused interfaces, clear naming, and low cyclomatic complexity.
+        For gateway code, check for finite HTTP read and graceful shutdown deadlines.
+        Verify client disconnects cancel upstream work. Flag interrupted streams,
+        retries after response output starts, and buffering that delays streaming output.
+    - path: "**/*_test.go"
+      instructions: >
+        Prefer table-driven tests with t.Parallel() where safe. Flag flaky patterns
+        like arbitrary time.Sleep calls, unseeded randomness, or shared mutable globals.
+    - path: "**/{migrations,db,sql}/**"
+      instructions: >
+        Verify backward compatibility for zero-downtime deployments. Flag destructive
+        operations (DROP COLUMN, RENAME TABLE) or statements that acquire long table locks.
+    - path: "**/{Dockerfile,docker-compose*.yml,.github/workflows/**}"
+      instructions: >
+        Check for pinned base image digests/versions, non-root container execution,
+        minimal secret exposure, and pinned third-party GitHub Action versions.
+  abort_on_close: true # Cancel an in-progress review if the PR is closed or merged
+  disable_cache: false # Set to true to bypass cached analysis and force fresh reviews
+  post_merge_actions: [] # Automated actions to run after a PR is merged
+
+  # --- Summaries, Titles & Status ---
+  high_level_summary: true # Generate a high-level summary of the PR in the description
+  # Customizes what the high-level summary focuses on
+  high_level_summary_instructions: >
+    Provide a concise bulleted breakdown of architectural changes, schema/API impacts,
+    and potential operational risks.
+  high_level_summary_placeholder: "@coderabbitai summary" # Tag in PR description replaced by the summary
+  high_level_summary_in_walkthrough: false # Put summary in walkthrough comment instead of PR description
+  auto_title_placeholder: "@coderabbitai" # Tag in PR title that triggers auto-title generation
+  auto_title_instructions: "Follow Conventional Commits: <type>(<scope>): <imperative summary> (max 72 chars)."
+  review_status: true # Post a status comment indicating review state (e.g., skipped, completed)
+  review_info: true # Include metadata (files reviewed, skipped, etc.) in the review comment
+  review_details: true # Show verbose internal review details
+  review_progress: true # Display live progress updates while reviewing
+  commit_status: true # Report review state as a Git commit status check
+  fail_commit_status: true # Fail the commit status if the review stops due to an execution error.
+
+  # --- Walkthrough Components ---
+  collapse_walkthrough: true # Collapse the walkthrough section by default to reduce noise
+  changed_files_summary: true # Include a per-file summary table of changes
+  sequence_diagrams: true # Generate Mermaid sequence diagrams for complex control flows
+  estimate_code_review_effort: true # Estimate human review time/complexity (1-5 scale)
+  assess_linked_issues: true # Check whether the PR actually resolves its linked issues
+  related_issues: true # Surface potentially related open/closed issues
+  related_prs: true # Surface related pull requests
+  in_progress_fortune: false # Show a fun fortune message while reviewing
+  poem: false # Append a poem to the walkthrough comment
+  enable_prompt_for_ai_agents: true # Include copyable fix prompts formatted for AI coding agents
+
+  # --- Labels & Reviewers ---
+  suggested_labels: true # Suggest PR labels based on the diff
+  auto_apply_labels: true # Automatically apply suggested labels to the PR
+  # Rules defining when specific labels should be applied
+  labeling_instructions:
+    - label: "breaking-change"
+      instructions: "Apply when public API endpoints, protobufs, CLI flags, or DB schemas break compatibility."
+    - label: "security"
+      instructions: "Apply when changes touch auth, cryptography, permissions, secrets, or input sanitization."
+    - label: "database"
+      instructions: "Apply when SQL queries, indexes, or schema migrations are added or modified."
+  # Ensures only one label from each group is applied at a time
+  mutually_exclusive_groups:
+    risk:
+      - "risk:low"
+      - "risk:medium"
+      - "risk:high"
+  suggested_reviewers: true # Suggest human reviewers based on git history/ownership
+  auto_assign_reviewers: false # Automatically assign suggested reviewers to the PR
+  auto_assign_reviewers_on_drafts: false # Automatically assign reviewers even on draft PRs
+  suggested_reviewers_instructions: [] # Custom rules for selecting reviewers
+
+  # --- Auto Review Triggers ---
+  auto_review:
+    enabled: true # Automatically review new PRs
+    description_keyword: "" # If set, only auto-review PRs containing this keyword in the description
+    auto_incremental_review: true # Automatically review new commits pushed to an open PR
+    auto_pause_after_reviewed_commits: 5 # Pause auto-reviews after N commits until manually resumed
+    # Skip auto-review if the PR title contains any of these strings
+    ignore_title_keywords:
+      - "WIP"
+      - "DO NOT MERGE"
+      - "[skip review]"
+    labels: [] # If non-empty, only auto-review PRs with these labels
+    drafts: false # Auto-review draft PRs
+    # Only auto-review PRs targeting these base branches
+    base_branches:
+      - "main"
+      - "master"
+    # Skip auto-review for PRs opened by these accounts (e.g., dependency bots)
+    ignore_usernames:
+      - "dependabot[bot]"
+      - "renovate[bot]"
+      - "github-actions[bot]"
+
+  # --- Auto Approvals ---
+  auto_approvals:
+    enabled: false # Allow CodeRabbit to automatically approve clean PRs
+    min_blocking_severity: major # Lowest issue severity that blocks auto-approval
+    approve_on_skipped_review: false # Auto-approve even if the review was skipped
+    max_merge_risk: minimal # Maximum merge risk allowed for auto-approval
+    allow_author_approval: false # Allow auto-approval on PRs from the repo owner/author
+    max_security_risk: minimal # Maximum security risk allowed for auto-approval
+    overrides: [] # Path or user-specific auto-approval overrides
+
+  # --- AI Slop Detection ---
+  slop_detection:
+    enabled: true # Detect low-quality, bloated, or hallucinated AI-generated code
+    include_all_authors: true # Run slop detection on all authors (not just bots/specific users)
+    label: "needs-cleanup" # Label applied when slop is detected
+
+  # --- Finishing Touches ---
+  finishing_touches:
+    unit_tests:
+      enabled: true # Offer/generate unit tests for changed code
+    simplify:
+      enabled: true # Suggest simplifications to reduce unnecessary complexity
+    autofix:
+      enabled: true # Allow one-click autofixes for flagged issues
+    fix_ci:
+      enabled: true # Analyze and propose fixes for failing CI checks
+    resolve_merge_conflict:
+      enabled: true # Assist in resolving merge conflicts
+    custom: [] # Custom finishing-touch workflows
+
+  # --- Pre-Merge Checks ---
+  pre_merge_checks:
+    override_requested_reviewers_only: false # Restrict overriding failed checks to requested reviewers only
+    title:
+      mode: error # Fail check if PR title violates requirements ('off', 'warning', 'error')
+      requirements: "Must match Conventional Commits (feat, fix, chore, refactor, docs, test, perf, ci, build) and be 72 characters or fewer."
+    description:
+      mode: error # Fail check if PR description is missing or inadequate
+    issue_assessment:
+      mode: warning # Warn if PR does not fully address its linked issue
+    # Custom policy checks evaluated before merge
+    custom_checks:
+      - mode: error # Block merge if violated
+        name: "No Hardcoded Secrets or Debug Logs"
+        instructions: "Fail if hardcoded credentials, API keys, tokens, or temporary debug print statements (e.g., fmt.Println, fmt.Printf, println) are left in production Go code."
+        uses_linked_issues: false # Does not need linked issue context to evaluate
+      - mode: error
+        name: "Safe Database Migrations"
+        instructions: "Fail if database migrations drop columns/tables without a deprecation phase or add non-nullable columns without defaults."
+        uses_linked_issues: false
+
+  # --- Static Analysis & Linter Tools ---
+  tools:
+    # Security & Secrets
+    gitleaks:
+      enabled: true # Scans for hardcoded secrets and credentials
+    trufflehog:
+      enabled: true # Deep secret scanning with verification
+    semgrep:
+      enabled: true # Pattern-based SAST security and bug scanner
+    opengrep:
+      enabled: true # Open-source Semgrep-compatible static analysis
+    trivy:
+      enabled: true # Vulnerability scanner for dependencies, containers, and IaC
+    osvScanner:
+      enabled: true # Checks dependencies against the OSV vulnerability database
+    checkov:
+      enabled: true # IaC security/misconfiguration scanner (Docker, K8s, Terraform)
+    presidio:
+      enabled: true # Detects PII (emails, SSNs, tokens) in code and configs
+
+    # Go, APIs & SQL
+    golangci-lint:
+      enabled: true # Meta-linter for Go (respects repo .golangci.yml if present)
+    buf:
+      enabled: true # Lints and checks breaking changes in Protocol Buffers (.proto)
+    oasdiff:
+      enabled: true # Detects breaking changes in OpenAPI specifications
+    squawk:
+      enabled: true # Lints PostgreSQL migrations for lock/downtime hazards
+    sqlfluff:
+      enabled: true # SQL linter and style checker
+
+    # Infrastructure, Containers & CI/CD
+    hadolint:
+      enabled: true # Dockerfile linter for best practices and security
+    actionlint:
+      enabled: true # Lints GitHub Actions workflow YAML files
+    zizmor:
+      enabled: true # Security auditor for GitHub Actions (injection, permissions)
+    tflint:
+      enabled: true # Terraform linter
+    shellcheck:
+      enabled: true # Static analysis for shell scripts
+    checkmake:
+      enabled: true # Lints Makefiles
+    dotenvLint:
+      enabled: true # Lints .env files for formatting and duplicate keys
+    regal:
+      enabled: true # Linter for OPA Rego policies
+
+    # General
+    ast-grep:
+      enabled: true # Structural AST-based code search and linting
+      essential_rules: true # Enable built-in essential ruleset
+    yamllint:
+      enabled: true # Lints YAML syntax and formatting
+    markdownlint:
+      enabled: true # Lints Markdown documentation files
+    github-checks:
+      enabled: true # Reads GitHub Actions check outputs to inform reviews
+
+    # Disabled (Non-Go / Prose)
+    circleci:
+      enabled: false # CircleCI config linter (disabled; using GitHub Actions)
+    ruff:
+      enabled: false # Python linter
+    eslint:
+      enabled: false # JavaScript/TypeScript linter
+    biome:
+      enabled: false # JS/TS/JSON/CSS linter
+    oxc:
+      enabled: false # JS/TS linter
+    clippy:
+      enabled: false # Rust linter
+    vale:
+      enabled: false # Prose/documentation style linter
+    languagetool:
+      enabled: false # Grammar and spell checker
+
+# ==============================================================================
+# 4. CHAT
+# ==============================================================================
+chat:
+  art: false # Include ASCII/emoji art in chat replies
+  allow_non_org_members: false # Allow external contributors to chat with CodeRabbit on PRs
+  auto_reply: true # Automatically reply to follow-up comments without needing @coderabbitai
+  integrations:
+    jira:
+      usage: auto # Pull Jira issue context into chat automatically when referenced
+    linear:
+      usage: auto # Pull Linear issue context into chat automatically when referenced
+
+# ==============================================================================
+# 5. KNOWLEDGE BASE
+# ==============================================================================
+knowledge_base:
+  opt_out: false # Set to true to disable all knowledge base features
+  automatic_linking_mode: auto # Automatically link related issues/PRs for context
+  linked_repositories: [] # Additional repos to index for cross-repo context
+  web_search:
+    enabled: true # Allow web search for up-to-date library/API documentation
+  code_guidelines:
+    enabled: true # Read repository-level coding guidelines to inform reviews
+    # Files parsed for team/AI coding conventions
+    filePatterns:
+      - "**/CLAUDE.md"
+      - "**/AGENTS.md"
+      - "**/.cursorrules"
+      - "**/.github/copilot-instructions.md"
+      - "**/CONTRIBUTING.md"
+  learnings:
+    scope: local # Store review learnings per-repo ('local') or org-wide ('global')
+    approval_delay: 0 # Days before automatic application. Zero applies learnings immediately.
+  issues:
+    scope: local # Index issues from this repo only ('local') or org-wide ('global')
+  jira:
+    usage: auto # Use Jira issues as review context ('auto', 'enabled', 'disabled')
+    project_keys: [] # Restrict Jira context to specific project keys
+    excluded_project_keys: [] # Exclude specific Jira projects
+  linear:
+    usage: auto # Use Linear issues as review context
+    team_keys: [] # Restrict Linear context to specific team keys
+  pull_requests:
+    scope: local # Reference past PRs from this repo only ('local') or org-wide ('global')
+  mcp:
+    usage: auto # Allow Model Context Protocol (MCP) server integrations
+    disabled_servers: [] # Specific MCP servers to disable
+
+# ==============================================================================
+# 6. CODE GENERATION
+# ==============================================================================
+code_generation:
+  unit_tests:
+    # Guidelines for auto-generated unit tests per file pattern
+    path_instructions:
+      - path: "**/*.go"
+        instructions: >
+          Write table-driven tests using the standard library testing package and
+          stretchr/testify/assert or require. Mock external dependencies via interfaces.
+
+# ==============================================================================
+# 7. ISSUE ENRICHMENT
+# ==============================================================================
+issue_enrichment:
+  auto_enrich:
+    enabled: true # Automatically add technical context/details to new issues
+  planning:
+    enabled: true # Enable AI-generated implementation plans on issues
+    auto_planning:
+      enabled: true # Automatically generate plans on all new issues
+      labels:
+        - "plan" # Trigger planning only when this label is added
+  labeling:
+    # Rules for automatically labeling new issues
+    labeling_instructions:
+      - label: "bug"
+        instructions: "Apply when an issue reports an unintended error, crash, or regression."
+      - label: "enhancement"
+        instructions: "Apply when an issue requests a new feature or improvement."
+    auto_apply_labels: true # Automatically apply the matched issue labels
