@@ -1,34 +1,87 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
+# Local documentation (repository root only)
+/docs/
+
+# Environment overrides and local credentials
+.env
+.env.*
+*.env
+!.env.example
+!.env.sample
+!.env.template
+.envrc
+.direnv/
+config.local.*
+.secrets/
+/secrets/
+secrets.json
+secrets.yaml
+secrets.yml
+credentials.json
+service-account.json
+service-account-*.json
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Go builds and debugging
+/bin/
+/build/
+/dist/
+/out/
+/gateway
+/inference-gateway
 *.exe
-*.exe~
 *.dll
 *.so
 *.dylib
-
-# Test binary, built with `go test -c`
 *.test
+__debug_bin*
 
-# Code coverage profiles and other test artifacts
+# Test reports, coverage and profiling
+/coverage/
 *.out
+!**/testdata/**/*.out
 coverage.html
 coverage.txt
 coverage.xml
 *.coverprofile
 profile.cov
+*.prof
+*.pprof
+*.trace
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
-# Go workspace file
+# Local Go workspaces and caches
 go.work
 go.work.sum
+.gocache/
+.gomodcache/
+.cache/
 
-# env file
-.env
+# Runtime files
+/tmp/
+/logs/
+*.log
+*.log.[0-9]*
+*.log.gz
+*.pid
 
-# Editor/IDE
-# .idea/
-# .vscode/
+# Editor and agent settings specific to one machine
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.rej
+.claude/settings.local.json
+CLAUDE.local.md
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini

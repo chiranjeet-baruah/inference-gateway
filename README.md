@@ -1,1 +1,83 @@
 # inference-gateway
+
+A Go HTTP server for an inference gateway. It currently exposes health and
+readiness probes. Inference requests and provider routing are still to come.
+
+## Run locally
+
+Use Go 1.27.5 and Make. With GVM, run the following from the repository root.
+If you installed Go directly, skip the first command.
+
+```sh
+gvm use go1.27.5
+go version
+make run
+```
+
+In another terminal, check both probes.
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://127.0.0.1:8080/readyz
+```
+
+Both return HTTP 200 and `ok` while the server is running. Readiness currently
+has no external dependencies to check. Ctrl+C or SIGTERM starts graceful
+shutdown.
+
+## Configuration
+
+The server reads environment variables at startup. See [.env.example](.env.example)
+for sample values. It does not load `.env` automatically.
+
+| Variable | Local default | Purpose |
+| --- | --- | --- |
+| `GATEWAY_ADDR` | `127.0.0.1:8080` | TCP listen address. The image sets `:8080` so Docker can forward traffic. |
+| `SHUTDOWN_TIMEOUT` | `10s` | Maximum time to drain active requests. Use a positive Go duration. |
+
+To run on another port, use `GATEWAY_ADDR=127.0.0.1:9090 make run`.
+
+## Development
+
+- [cmd/gateway](cmd/gateway) starts the server and handles shutdown.
+- [internal/config](internal/config) reads and validates environment settings.
+- [internal/handler](internal/handler) defines HTTP routes and handlers.
+
+Use golangci-lint v2.16.0 to match CI. The race detector requires a C compiler.
+
+| Command | Purpose |
+| --- | --- |
+| `make build` | Build `bin/gateway` |
+| `make test` / `make test-race` | Run tests with or without race detection |
+| `make coverage` | Write `coverage.out` and show coverage by function |
+| `make fmt` | Format Go source files |
+| `make check` | Check formatting, module metadata, vet, race tests, build and lint |
+| `make clean` | Remove the local binary and coverage report |
+
+## Docker and CI
+
+```sh
+make docker-build
+docker run --rm -p 127.0.0.1:8080:8080 inference-gateway:dev
+```
+
+[CI](.github/workflows/ci.yml) runs on pull requests and pushes to any branch.
+Run `make check`, `make scan-secrets` and `make docker-test` to reproduce the checks locally.
+The Docker test builds the image, starts a container on a temporary loopback
+port, checks both probes with curl, and verifies a clean shutdown.
+
+### Secret scanning
+
+The **Secret scan** job runs [Gitleaks](https://github.com/gitleaks/gitleaks)
+in Docker and fails on suspected credentials. Findings are redacted in the logs.
+Run `make scan-secrets` after committing and before pushing. It scans the history
+reachable from `HEAD`, including earlier commits where a secret was later removed.
+Staged and uncommitted changes are outside the scan.
+
+If a real credential was pushed, revoke or rotate it immediately. Removing it
+from the latest file alone leaves it in Git history.
+
+## Coding agents
+
+[AGENTS.md](AGENTS.md) contains the shared development instructions.
+[CLAUDE.md](CLAUDE.md) imports them for Claude Code.
