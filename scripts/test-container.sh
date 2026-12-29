@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-container=$(docker run -d -p 127.0.0.1::8080 "$1")
+container=$(docker run -d -p 127.0.0.1::8080 \
+    -e GATEWAY_PROVIDER_ORIGIN=http://provider.invalid "$1")
 trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
 addr=$(docker port "$container" 8080/tcp)
 

@@ -11,7 +11,7 @@ If you installed Go directly, skip the first command.
 ```sh
 gvm use go1.27.5
 go version
-make run
+GATEWAY_PROVIDER_ORIGIN=http://provider.invalid make run
 ```
 
 In another terminal, check both probes.
@@ -21,9 +21,10 @@ curl -fsS http://127.0.0.1:8080/healthz
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-Both return HTTP 200 and `ok` while the server is running. Readiness currently
-has no external dependencies to check. Ctrl+C or SIGTERM starts graceful
-shutdown.
+Both return HTTP 200 and `ok` after startup. Readiness checks that the gateway
+has started with valid configuration and is not shutting down. The gateway does
+not connect to the provider yet, so the example can use a synthetic origin.
+Ctrl+C or SIGTERM starts graceful shutdown.
 
 ## Configuration
 
@@ -34,8 +35,10 @@ for sample values. It does not load `.env` automatically.
 | --- | --- | --- |
 | `GATEWAY_ADDR` | `127.0.0.1:8080` | TCP listen address. The image sets `:8080` so Docker can forward traffic. |
 | `SHUTDOWN_TIMEOUT` | `10s` | Maximum time to drain active requests. Use a positive Go duration. |
+| `GATEWAY_PROVIDER_ORIGIN` | None (required) | HTTP or HTTPS origin, without credentials, a non-root path, query, or fragment. |
+| `GATEWAY_PROVIDER_KEY_ENV` | Unset | Optional name of an environment variable that holds a provider key. If set, the referenced variable must be nonempty. |
 
-To run on another port, use `GATEWAY_ADDR=127.0.0.1:9090 make run`.
+To run on another port, set `GATEWAY_ADDR=127.0.0.1:9090` in the startup command.
 
 ## Development
 
@@ -58,7 +61,8 @@ Use golangci-lint v2.16.0 to match CI. The race detector requires a C compiler.
 
 ```sh
 make docker-build
-docker run --rm -p 127.0.0.1:8080:8080 inference-gateway:dev
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -e GATEWAY_PROVIDER_ORIGIN=http://provider.invalid inference-gateway:dev
 ```
 
 [CI](.github/workflows/ci.yml) runs on pull requests and pushes to any branch.
