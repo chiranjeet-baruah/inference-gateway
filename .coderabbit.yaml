@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+  path_instructions:
+    - path: "cmd/gateway/**/*.go"
+      instructions: |
+        Check that request reads and graceful shutdown have finite deadlines.
+        Flag changes that interrupt active streams during normal operation or
+        hide startup and shutdown failures.
+    - path: "internal/**/*.go"
+      instructions: |
+        For upstream HTTP calls, check that every response body is closed and
+        client disconnects stop upstream work. Flag retries after a response
+        has started and buffering that delays streaming output.
+        For each finding, describe the triggering input or failure and its
+        observable effect. Skip style issues already covered by Go tooling.
