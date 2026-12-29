@@ -29,7 +29,7 @@ verify:
 # ==============================================================================
 reviews:
   # --- Behavior & Risk ---
-  profile: assertive # Review strictness: 'chill' (fewer nitpicks) or 'assertive' (stricter)
+  profile: chill # Balanced review feedback
   # Criteria used to flag a PR as high merge risk
   merge_risk_instructions: >
     Flag PRs as high merge risk if they modify authentication/authorization,
@@ -60,6 +60,9 @@ reviews:
         3. Error handling: ensure all errors are checked, wrapped with %w for context, never silently swallowed, and that resources (HTTP response bodies, sql.Rows, files, tickers) are always closed.
         4. Security: validate untrusted inputs, enforce parameterized queries, prevent secret/PII leakage in logs or errors, and flag insecure crypto or auth flaws.
         5. Maintainability: enforce idiomatic Go, small focused interfaces, clear naming, and low cyclomatic complexity.
+        For gateway code, check for finite HTTP read and graceful shutdown deadlines.
+        Verify client disconnects cancel upstream work. Flag interrupted streams,
+        retries after response output starts, and buffering that delays streaming output.
     - path: "**/*_test.go"
       instructions: >
         Prefer table-driven tests with t.Parallel() where safe. Flag flaky patterns
@@ -313,7 +316,7 @@ knowledge_base:
       - "**/CONTRIBUTING.md"
   learnings:
     scope: local # Store review learnings per-repo ('local') or org-wide ('global')
-    approval_delay: 0 # Seconds to wait before auto-approving learned preferences
+    approval_delay: 0 # Days before automatic application. Zero applies learnings immediately.
   issues:
     scope: local # Index issues from this repo only ('local') or org-wide ('global')
   jira:
