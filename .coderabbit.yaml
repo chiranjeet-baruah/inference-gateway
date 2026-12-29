@@ -94,7 +94,7 @@ reviews:
   review_details: true # Show verbose internal review details
   review_progress: true # Display live progress updates while reviewing
   commit_status: true # Report review state as a Git commit status check
-  fail_commit_status: true # Mark the commit status check as failed if blocking issues are found
+  fail_commit_status: true # Fail the commit status if the review stops due to an execution error.
 
   # --- Walkthrough Components ---
   collapse_walkthrough: true # Collapse the walkthrough section by default to reduce noise
