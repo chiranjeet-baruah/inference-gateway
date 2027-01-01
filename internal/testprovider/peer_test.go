@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,6 +35,33 @@ func TestG02_A(t *testing.T) {
 		}
 		if got := p.Transcript().Arrivals; got != 1 {
 			t.Fatalf("arrivals = %d, want 1", got)
+		}
+	})
+
+	t.Run("cancel while blocked", func(t *testing.T) {
+		reached := make(chan struct{})
+		p := New(t, []Step{Chunk("first\n"), Wait(reached, nil), Chunk("second\n")})
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		requestCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, p.URL(), strings.NewReader("fixture"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		await(t, ctx, reached, "barrier")
+		cancel()
+		waitForEvent(t, ctx, p, "finished")
+
+		want := []Event{{1, "arrival"}, {1, "chunk"}, {1, "wait"}, {1, "finished"}}
+		if got := p.Transcript(); got.Arrivals != 1 || !slices.Equal(got.Events, want) {
+			t.Fatalf("transcript = %+v, want 1 arrival and %v", got, want)
 		}
 	})
 }
@@ -73,6 +101,58 @@ func TestG02_B(t *testing.T) {
 		got := p.Transcript()
 		if got.Arrivals != 2 || !slices.Equal(got.Events, want) {
 			t.Fatalf("transcript = %+v, want 2 arrivals and %v", got, want)
+		}
+	}
+}
+
+func TestDelay(t *testing.T) {
+	t.Run("delays headers", func(t *testing.T) {
+		const delay = 10 * time.Millisecond
+		p := New(t, []Step{Delay(delay), Status(http.StatusTooManyRequests)})
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		start := time.Now()
+		resp := request(t, ctx, p.URL())
+		defer func() { _ = resp.Body.Close() }()
+		if elapsed := time.Since(start); elapsed < delay || resp.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("response status = %d after %s, want 429 after at least %s", resp.StatusCode, elapsed, delay)
+		}
+	})
+
+	t.Run("interrupts delay", func(t *testing.T) {
+		p := New(t, []Step{Chunk("first\n"), Delay(time.Hour), Chunk("second\n")})
+		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+		defer stop()
+		requestCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		resp := request(t, requestCtx, p.URL())
+		defer func() { _ = resp.Body.Close() }()
+		waitForEvent(t, ctx, p, "delay")
+		cancel()
+		waitForEvent(t, ctx, p, "finished")
+
+		want := []Event{{1, "arrival"}, {1, "chunk"}, {1, "delay"}, {1, "finished"}}
+		if got := p.Transcript(); got.Arrivals != 1 || !slices.Equal(got.Events, want) {
+			t.Fatalf("transcript = %+v, want 1 arrival and %v", got, want)
+		}
+	})
+}
+
+func waitForEvent(t *testing.T, ctx context.Context, p *Peer, action string) {
+	t.Helper()
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		got := p.Transcript()
+		if slices.Contains(got.Events, Event{1, action}) {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatalf("waiting for %s: %v (transcript: %+v)", action, ctx.Err(), got)
 		}
 	}
 }
