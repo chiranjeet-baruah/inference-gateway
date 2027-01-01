@@ -20,7 +20,7 @@ type Config struct {
 func Load() (Config, error) {
 	cfg := Config{
 		Addr:            "127.0.0.1:8080",
-		ShutdownTimeout: 10 * time.Second,
+		ShutdownTimeout: 8 * time.Second, // Leave time to exit within a 10-second container grace period.
 	}
 	if addr := os.Getenv("GATEWAY_ADDR"); addr != "" {
 		cfg.Addr = addr
