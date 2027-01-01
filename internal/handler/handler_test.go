@@ -7,17 +7,20 @@ import (
 )
 
 func TestRoutes(t *testing.T) {
-	h := New()
 	for _, tc := range []struct {
-		method, path string
-		status       int
+		name, method, path string
+		ready              bool
+		status             int
 	}{
-		{"GET", "/healthz", http.StatusOK},
-		{"GET", "/readyz", http.StatusOK},
-		{"POST", "/healthz", http.StatusMethodNotAllowed},
-		{"GET", "/unknown", http.StatusNotFound},
+		{"live", "GET", "/healthz", true, http.StatusOK},
+		{"ready", "GET", "/readyz", true, http.StatusOK},
+		{"live while draining", "GET", "/healthz", false, http.StatusOK},
+		{"not ready while draining", "GET", "/readyz", false, http.StatusServiceUnavailable},
+		{"method not allowed", "POST", "/healthz", true, http.StatusMethodNotAllowed},
+		{"not found", "GET", "/unknown", true, http.StatusNotFound},
 	} {
-		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			h := New(func() bool { return tc.ready })
 			w := httptest.NewRecorder()
 			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
 			h.ServeHTTP(w, req)
