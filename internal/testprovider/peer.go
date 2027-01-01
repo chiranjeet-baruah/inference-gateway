@@ -52,6 +52,14 @@ func Wait(reached chan<- struct{}, release <-chan struct{}) Step {
 	}}
 }
 
+// Disconnect aborts the HTTP response without its normal end-of-body framing.
+func Disconnect() Step {
+	return Step{"disconnect", func(context.Context, http.ResponseWriter) error {
+		// net/http closes the connection without logging a handler panic.
+		panic(http.ErrAbortHandler)
+	}}
+}
+
 // Event records a handler arrival, a step starting, or a handler finishing.
 // Request is the one-based arrival number.
 type Event struct {
