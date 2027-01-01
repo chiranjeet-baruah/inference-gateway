@@ -8,10 +8,34 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestListenError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"process descriptor limit", os.NewSyscallError("socket", syscall.EMFILE), "unable to bind gateway listener: process file descriptor limit reached"},
+		{"system descriptor limit", os.NewSyscallError("socket", syscall.ENFILE), "unable to bind gateway listener: system-wide file descriptor limit reached"},
+		{"permission denied", os.NewSyscallError("bind", syscall.EACCES), "unable to bind GATEWAY_ADDR: permission denied"},
+		{"address unavailable", os.NewSyscallError("bind", syscall.EADDRNOTAVAIL), "unable to bind GATEWAY_ADDR: address not available on this host"},
+		{"resolution failure", &net.DNSError{Name: "synthetic-private-value", Err: "no such host"}, "unable to resolve GATEWAY_ADDR"},
+		{"unknown failure", errors.New("synthetic-private-value"), "unable to bind gateway listener"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			addr := &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 8080}
+			err := &net.OpError{Op: "listen", Net: "tcp", Addr: addr, Err: tc.err}
+			if got := listenError(err).Error(); got != tc.want {
+				t.Errorf("listenError = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestReadinessFollowsLifecycle(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
@@ -108,7 +132,7 @@ func sendProbe(t *testing.T, ctx context.Context, addr string) net.Conn {
 	if err := conn.SetDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(conn, "GET /readyz HTTP/1.1\r\nHost: localhost\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
 	return conn
@@ -134,7 +158,7 @@ func checkDrainedProbe(t *testing.T, conn net.Conn, force bool) {
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(res.Body)
-	if force || err != nil || res.StatusCode != http.StatusOK || string(body) != "ok\n" {
+	if force || err != nil || res.StatusCode != http.StatusServiceUnavailable || string(body) != "not ready\n" {
 		t.Fatalf("probe returned %d %q (%v) (forced close = %v)", res.StatusCode, body, err, force)
 	}
 }

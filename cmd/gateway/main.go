@@ -55,19 +55,36 @@ func run(ctx context.Context, cfg config.Config) error {
 	var lc net.ListenConfig
 	listener, err := lc.Listen(ctx, "tcp", cfg.Addr)
 	if err != nil {
-		// net.Listen errors may include the raw address, even if it is a misplaced secret.
-		switch {
-		case ctx.Err() != nil:
+		if ctx.Err() != nil {
 			return nil
-		case errors.Is(err, syscall.EADDRINUSE):
-			return errors.New("unable to bind GATEWAY_ADDR: address already in use")
-		case errors.Is(err, syscall.EACCES):
-			return errors.New("unable to bind GATEWAY_ADDR: permission denied")
-		default:
-			return errors.New("unable to bind; check GATEWAY_ADDR")
 		}
+		return listenError(err)
 	}
 	return serve(ctx, newServer(ctx), listener, cfg.ShutdownTimeout)
+}
+
+func listenError(err error) error {
+	// Listener errors can include the raw address, even if it is a misplaced secret.
+	var addrErr *net.AddrError
+	var dnsErr *net.DNSError
+	switch {
+	case errors.Is(err, syscall.EADDRINUSE):
+		return errors.New("unable to bind GATEWAY_ADDR: address already in use")
+	case errors.Is(err, syscall.EADDRNOTAVAIL):
+		return errors.New("unable to bind GATEWAY_ADDR: address not available on this host")
+	case errors.Is(err, syscall.EACCES):
+		return errors.New("unable to bind GATEWAY_ADDR: permission denied")
+	case errors.Is(err, syscall.EMFILE):
+		return errors.New("unable to bind gateway listener: process file descriptor limit reached")
+	case errors.Is(err, syscall.ENFILE):
+		return errors.New("unable to bind gateway listener: system-wide file descriptor limit reached")
+	case errors.As(err, &addrErr):
+		return errors.New("unable to bind GATEWAY_ADDR: invalid address")
+	case errors.As(err, &dnsErr):
+		return errors.New("unable to resolve GATEWAY_ADDR")
+	default:
+		return errors.New("unable to bind gateway listener")
+	}
 }
 
 func serve(ctx context.Context, server *http.Server, listener net.Listener, shutdownTimeout time.Duration) error {

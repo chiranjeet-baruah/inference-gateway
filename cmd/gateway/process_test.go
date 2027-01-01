@@ -129,8 +129,8 @@ func TestG01_B(t *testing.T) {
 				t.Fatalf("expected exit status 1, got %v", err)
 			}
 			log := string(output)
-			if strings.Contains(log, sentinel) {
-				t.Fatal("configuration error exposed a secret")
+			if strings.Contains(log, sentinel) || strings.Contains(log, addr) {
+				t.Fatal("startup diagnostic exposed a secret or listen address")
 			}
 			if !strings.Contains(log, tc.diagnostic) || strings.Contains(log, "gateway listening") {
 				t.Fatalf("expected %q before listen, got %q", tc.diagnostic, log)

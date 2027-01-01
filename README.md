@@ -24,7 +24,9 @@ curl -fsS http://127.0.0.1:8080/readyz
 Both return HTTP 200 and `ok` after startup. Readiness checks that the gateway
 has started with valid configuration and is not shutting down. The gateway does
 not connect to the provider yet, so the example can use a synthetic origin.
-Ctrl+C or SIGTERM starts graceful shutdown.
+Ctrl+C or SIGTERM starts graceful shutdown. During shutdown, `/readyz` returns
+HTTP 503 if the request reaches the handler. Once the listener closes, new
+connections are refused. Treat both outcomes as not ready.
 
 ## Configuration
 
