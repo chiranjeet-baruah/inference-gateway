@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Step is one action in a scripted response.
@@ -45,6 +46,20 @@ func Wait(reached chan<- struct{}, release <-chan struct{}) Step {
 		}
 		select {
 		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+}
+
+// Delay pauses the script for d or until the request ends.
+func Delay(d time.Duration) Step {
+	return Step{"delay", func(ctx context.Context, _ http.ResponseWriter) error {
+		timer := time.NewTimer(d)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
