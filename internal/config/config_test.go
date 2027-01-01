@@ -13,7 +13,7 @@ func TestLoad(t *testing.T) {
 		name, addr, timeout, keyEnv string
 		want                        Config
 	}{
-		{"defaults", "", "", "", Config{Addr: "127.0.0.1:8080", ShutdownTimeout: 10 * time.Second, ProviderOrigin: origin}},
+		{"defaults", "", "", "", Config{Addr: "127.0.0.1:8080", ShutdownTimeout: 8 * time.Second, ProviderOrigin: origin}},
 		{"overrides", ":9000", "500ms", "G01_TEST_PROVIDER_KEY", Config{Addr: ":9000", ShutdownTimeout: 500 * time.Millisecond, ProviderOrigin: origin, ProviderKeyEnv: "G01_TEST_PROVIDER_KEY"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
