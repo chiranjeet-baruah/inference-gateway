@@ -19,7 +19,7 @@ type Step struct {
 	run    func(context.Context, http.ResponseWriter) error
 }
 
-// Status sets the response status before any body chunk is sent.
+// Status sets the final response status. A chunk flush or normal completion sends it.
 func Status(code int) Step {
 	return Step{"status", func(_ context.Context, w http.ResponseWriter) error {
 		w.WriteHeader(code)
@@ -68,6 +68,7 @@ func Delay(d time.Duration) Step {
 }
 
 // Disconnect aborts the HTTP response without its normal end-of-body framing.
+// Use a fresh connection to observe a pre-header abort without transport replay.
 func Disconnect() Step {
 	return Step{"disconnect", func(context.Context, http.ResponseWriter) error {
 		// net/http closes the connection without logging a handler panic.
@@ -89,6 +90,7 @@ type Transcript struct {
 }
 
 // Peer serves one response script per incoming request, in handler arrival order.
+// Requests beyond the supplied scripts are still counted and receive HTTP 500.
 type Peer struct {
 	server *httptest.Server
 	script [][]Step
@@ -108,7 +110,8 @@ func New(t testing.TB, script ...[]Step) *Peer {
 	p.server.Config.BaseContext = func(net.Listener) context.Context { return t.Context() }
 	p.server.Start()
 	t.Cleanup(func() {
-		p.server.CloseClientConnections()
+		// Stop accepting and interrupt socket I/O before waiting for handlers.
+		_ = p.server.Config.Close()
 		p.server.Close()
 	})
 	return p
@@ -138,7 +141,7 @@ func (p *Peer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// net/http monitors disconnects while the script waits once the body is consumed.
 	if _, err := io.Copy(io.Discard, r.Body); err != nil {
-		return
+		panic(http.ErrAbortHandler)
 	}
 	for _, step := range p.script[request-1] {
 		if r.Context().Err() != nil {
