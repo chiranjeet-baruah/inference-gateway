@@ -13,147 +13,164 @@ import (
 )
 
 func TestG02_A(t *testing.T) {
-	t.Run("read first frame before release", func(t *testing.T) {
-		reached := make(chan struct{})
-		release := make(chan struct{})
-		p := New(t, []Step{
-			Status(http.StatusAccepted),
-			Chunk("first\n"),
-			Wait(reached, release),
-			Chunk("second\n"),
-		})
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-
-		resp := get(t, ctx, p.URL())
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusAccepted {
-			t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusAccepted)
-		}
-		waitForBarrier(t, ctx, reached)
-		first := make([]byte, len("first\n"))
-		if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "first\n" {
-			t.Fatalf("first frame = %q, error = %v", first, err)
-		}
-		close(release)
-		rest, err := io.ReadAll(resp.Body)
-		if err != nil || string(rest) != "second\n" {
-			t.Fatalf("remaining body = %q, error = %v", rest, err)
-		}
-		if got := p.Transcript().Arrivals; got != 1 {
-			t.Fatalf("arrivals = %d, want 1", got)
-		}
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	p := New(t, []Step{
+		Status(http.StatusAccepted),
+		Chunk("first\n"),
+		Wait(reached, release),
+		Chunk("second\n"),
 	})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 
-	t.Run("cancel while blocked", func(t *testing.T) {
-		reached := make(chan struct{})
-		p := New(t, []Step{
-			Chunk("first\n"),
-			Wait(reached, nil),
-			Chunk("second\n"),
-		})
-		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
-		defer stop()
-		requestCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-
-		req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, p.URL(), strings.NewReader("fixture"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = resp.Body.Close() }()
-		waitForBarrier(t, ctx, reached)
-		cancel()
-		waitForEvent(t, ctx, p, Event{1, "finished"})
-
-		want := []Event{{1, "arrival"}, {1, "chunk"}, {1, "wait"}, {1, "finished"}}
-		if got := p.Transcript(); got.Arrivals != 1 || !slices.Equal(got.Events, want) {
-			t.Fatalf("transcript = %+v, want 1 arrival and %v", got, want)
-		}
-	})
+	resp := get(t, ctx, p.URL())
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusAccepted)
+	}
+	waitForBarrier(t, ctx, reached)
+	first := make([]byte, len("first\n"))
+	if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "first\n" {
+		t.Fatalf("first frame = %q, error = %v", first, err)
+	}
+	close(release)
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil || string(rest) != "second\n" {
+		t.Fatalf("remaining body = %q, error = %v", rest, err)
+	}
+	if got := p.Transcript().Arrivals; got != 1 {
+		t.Fatalf("arrivals = %d, want 1", got)
+	}
 }
 
 func TestG02_B(t *testing.T) {
-	want := []Event{
+	type outcome struct {
+		status     int
+		body       string
+		requestErr error
+		readErr    error
+	}
+	cases := []struct {
+		name  string
+		steps []Step
+		want  outcome
+	}{
+		{
+			name:  "disconnect before headers",
+			steps: []Step{Disconnect()},
+			want:  outcome{requestErr: io.EOF},
+		},
+		{
+			name:  "disconnect mid-body",
+			steps: []Step{Status(http.StatusOK), Chunk("partial\n"), Disconnect()},
+			want:  outcome{status: http.StatusOK, body: "partial\n", readErr: io.ErrUnexpectedEOF},
+		},
+	}
+	scripts := make([][]Step, len(cases))
+	for i, tc := range cases {
+		scripts[i] = tc.steps
+	}
+	wantEvents := []Event{
 		{1, "arrival"}, {1, "disconnect"}, {1, "finished"},
 		{2, "arrival"}, {2, "status"}, {2, "chunk"}, {2, "disconnect"}, {2, "finished"},
 	}
+
 	for _, run := range []string{"first run", "replay"} {
 		t.Run(run, func(t *testing.T) {
-			p := New(t,
-				[]Step{Disconnect()},
-				[]Step{Status(http.StatusOK), Chunk("partial\n"), Disconnect()},
-			)
+			p := New(t, scripts...)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.URL(), nil)
-			if err != nil {
-				t.Fatal(err)
+			// The cases share a peer so their sequence also checks script selection.
+			for _, tc := range cases {
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.URL(), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := http.DefaultClient.Do(req)
+				got := outcome{requestErr: err}
+				if resp != nil {
+					body, readErr := io.ReadAll(resp.Body)
+					_ = resp.Body.Close()
+					got.status = resp.StatusCode
+					got.body = string(body)
+					got.readErr = readErr
+				}
+				if got.status != tc.want.status || got.body != tc.want.body ||
+					!errors.Is(got.requestErr, tc.want.requestErr) || !errors.Is(got.readErr, tc.want.readErr) {
+					t.Fatalf("%s: got %+v, want %+v", tc.name, got, tc.want)
+				}
 			}
-			resp, err := http.DefaultClient.Do(req)
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			if resp != nil || !errors.Is(err, io.EOF) {
-				t.Fatalf("disconnect before headers: response = %v, error = %v", resp, err)
-			}
-
-			resp = get(t, ctx, p.URL())
-			defer func() { _ = resp.Body.Close() }()
-			body, err := io.ReadAll(resp.Body)
-			if resp.StatusCode != http.StatusOK || !errors.Is(err, io.ErrUnexpectedEOF) || string(body) != "partial\n" {
-				t.Fatalf("disconnect after headers: status = %d, body = %q, error = %v", resp.StatusCode, body, err)
-			}
-			got := p.Transcript()
-			if got.Arrivals != 2 || !slices.Equal(got.Events, want) {
-				t.Fatalf("transcript = %+v, want 2 arrivals and %v", got, want)
+			if got := p.Transcript(); got.Arrivals != len(cases) || !slices.Equal(got.Events, wantEvents) {
+				t.Fatalf("transcript = %+v, want %d arrivals and %v", got, len(cases), wantEvents)
 			}
 		})
 	}
 }
 
 func TestDelay(t *testing.T) {
-	t.Run("delays headers", func(t *testing.T) {
-		const delay = 10 * time.Millisecond
-		p := New(t, []Step{Delay(delay), Status(http.StatusTooManyRequests)})
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
+	const delay = 10 * time.Millisecond
+	p := New(t, []Step{Delay(delay), Status(http.StatusTooManyRequests)})
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 
-		start := time.Now()
-		resp := get(t, ctx, p.URL())
-		defer func() { _ = resp.Body.Close() }()
-		if elapsed := time.Since(start); elapsed < delay || resp.StatusCode != http.StatusTooManyRequests {
-			t.Fatalf("response status = %d after %s, want 429 after at least %s", resp.StatusCode, elapsed, delay)
-		}
-	})
+	start := time.Now()
+	resp := get(t, ctx, p.URL())
+	defer func() { _ = resp.Body.Close() }()
+	if elapsed := time.Since(start); elapsed < delay || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("response status = %d after %s, want 429 after at least %s", resp.StatusCode, elapsed, delay)
+	}
+}
 
-	t.Run("interrupts delay", func(t *testing.T) {
-		p := New(t, []Step{
-			Chunk("first\n"),
-			Delay(time.Hour),
-			Chunk("second\n"),
+func TestCancellation(t *testing.T) {
+	barrierReached := make(chan struct{})
+	cases := []struct {
+		name    string
+		block   Step
+		action  string
+		reached <-chan struct{}
+	}{
+		{name: "barrier", block: Wait(barrierReached, nil), action: "wait", reached: barrierReached},
+		{name: "delay", block: Delay(time.Hour), action: "delay"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := New(t, []Step{
+				Chunk("first\n"),
+				tc.block,
+				Chunk("second\n"),
+			})
+			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stop()
+			requestCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+
+			// Use a POST body so cancellation also tests disconnect detection after a request upload.
+			req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, p.URL(), strings.NewReader("fixture"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+
+			if tc.reached != nil {
+				waitForBarrier(t, ctx, tc.reached)
+			} else {
+				waitForEvent(t, ctx, p, Event{1, tc.action})
+			}
+			cancel()
+			waitForEvent(t, ctx, p, Event{1, "finished"})
+
+			want := []Event{{1, "arrival"}, {1, "chunk"}, {1, tc.action}, {1, "finished"}}
+			if got := p.Transcript(); got.Arrivals != 1 || !slices.Equal(got.Events, want) {
+				t.Fatalf("transcript = %+v, want 1 arrival and %v", got, want)
+			}
 		})
-		ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
-		defer stop()
-		requestCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-
-		resp := get(t, requestCtx, p.URL())
-		defer func() { _ = resp.Body.Close() }()
-		waitForEvent(t, ctx, p, Event{1, "delay"})
-		cancel()
-		waitForEvent(t, ctx, p, Event{1, "finished"})
-
-		want := []Event{{1, "arrival"}, {1, "chunk"}, {1, "delay"}, {1, "finished"}}
-		if got := p.Transcript(); got.Arrivals != 1 || !slices.Equal(got.Events, want) {
-			t.Fatalf("transcript = %+v, want 1 arrival and %v", got, want)
-		}
-	})
+	}
 }
 
 func TestPeerCleanup(t *testing.T) {
