@@ -1,4 +1,5 @@
-// Package testprovider supplies a loopback HTTP peer for gateway tests.
+// Package testprovider supplies a local HTTP server for gateway tests.
+// Each request takes the next response script in handler arrival order.
 package testprovider
 
 import (
@@ -37,8 +38,9 @@ func Chunk(body string) Step {
 	}}
 }
 
-// Wait closes reached (if non-nil) and waits for release to close or the request to end.
-// Each Wait that signals arrival must use its own reached channel.
+// Wait closes reached (if non-nil) and blocks until release closes or the request ends.
+// With a nil release, only ending the request unblocks the step.
+// Use a fresh reached channel each time a Wait step runs.
 func Wait(reached chan<- struct{}, release <-chan struct{}) Step {
 	return Step{"wait", func(ctx context.Context, _ http.ResponseWriter) error {
 		if reached != nil {
@@ -92,27 +94,30 @@ type Transcript struct {
 // Peer serves one response script per incoming request, in handler arrival order.
 // Requests beyond the supplied scripts are still counted and receive HTTP 500.
 type Peer struct {
-	server *httptest.Server
-	script [][]Step
+	server  *httptest.Server
+	scripts [][]Step
 
 	mu         sync.Mutex
 	transcript Transcript
 }
 
 // New starts a peer and registers cleanup that interrupts blocked requests.
-func New(t testing.TB, script ...[]Step) *Peer {
+func New(t testing.TB, scripts ...[]Step) *Peer {
 	t.Helper()
-	p := &Peer{script: make([][]Step, len(script))}
-	for i, steps := range script {
-		p.script[i] = slices.Clone(steps)
+	p := &Peer{scripts: make([][]Step, len(scripts))}
+	for i, steps := range scripts {
+		p.scripts[i] = slices.Clone(steps)
 	}
-	p.server = httptest.NewUnstartedServer(http.HandlerFunc(p.serveHTTP))
-	p.server.Config.BaseContext = func(net.Listener) context.Context { return t.Context() }
-	p.server.Start()
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(p.serveHTTP))
+	server.Config.BaseContext = func(net.Listener) context.Context { return t.Context() }
+	server.Start()
+	p.server = server
+
 	t.Cleanup(func() {
 		// Stop accepting and interrupt socket I/O before waiting for handlers.
-		_ = p.server.Config.Close()
-		p.server.Close()
+		_ = server.Config.Close()
+		server.Close()
 	})
 	return p
 }
@@ -124,18 +129,17 @@ func (p *Peer) URL() string { return p.server.URL }
 func (p *Peer) Transcript() Transcript {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return Transcript{p.transcript.Arrivals, slices.Clone(p.transcript.Events)}
+	return Transcript{
+		Arrivals: p.transcript.Arrivals,
+		Events:   slices.Clone(p.transcript.Events),
+	}
 }
 
 func (p *Peer) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	p.mu.Lock()
-	p.transcript.Arrivals++
-	request := p.transcript.Arrivals
-	p.transcript.Events = append(p.transcript.Events, Event{request, "arrival"})
-	p.mu.Unlock()
-	defer p.record(request, "finished")
+	requestNumber := p.recordArrival()
+	defer p.record(requestNumber, "finished")
 
-	if request > len(p.script) {
+	if requestNumber > len(p.scripts) {
 		http.Error(w, "unexpected request: script exhausted", http.StatusInternalServerError)
 		return
 	}
@@ -143,19 +147,29 @@ func (p *Peer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.Copy(io.Discard, r.Body); err != nil {
 		panic(http.ErrAbortHandler)
 	}
-	for _, step := range p.script[request-1] {
-		if r.Context().Err() != nil {
+	ctx := r.Context()
+	for _, step := range p.scripts[requestNumber-1] {
+		if ctx.Err() != nil {
 			return
 		}
-		p.record(request, step.action)
-		if err := step.run(r.Context(), w); err != nil {
+		p.record(requestNumber, step.action)
+		if err := step.run(ctx, w); err != nil {
 			return
 		}
 	}
 }
 
-func (p *Peer) record(request int, action string) {
+func (p *Peer) recordArrival() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.transcript.Events = append(p.transcript.Events, Event{request, action})
+	p.transcript.Arrivals++
+	requestNumber := p.transcript.Arrivals
+	p.transcript.Events = append(p.transcript.Events, Event{requestNumber, "arrival"})
+	return requestNumber
+}
+
+func (p *Peer) record(requestNumber int, action string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.transcript.Events = append(p.transcript.Events, Event{requestNumber, action})
 }
