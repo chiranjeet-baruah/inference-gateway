@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -70,6 +71,15 @@ func TestDrainActiveRequest(t *testing.T) {
 			awaitDrainEvent(t, ctx, entered, "handler entry")
 			cancel()
 			awaitDrainEvent(t, ctx, draining, "server shutdown")
+			// New probes cannot reach the handler once shutdown closes the listener.
+			var dialer net.Dialer
+			probeConn, err := dialer.DialContext(ctx, "tcp", listener.Addr().String())
+			if err == nil {
+				_ = probeConn.Close()
+			}
+			if !errors.Is(err, syscall.ECONNREFUSED) {
+				t.Fatalf("new connection during shutdown: got %v, want connection refused", err)
+			}
 			if !tc.force {
 				close(release)
 			}

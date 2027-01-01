@@ -114,7 +114,8 @@ func TestG01_B(t *testing.T) {
 		{name: "missing provider", diagnostic: "GATEWAY_PROVIDER_ORIGIN is required"},
 		{name: "credentials in origin", origin: "http://alice:" + sentinel + "@provider.invalid", diagnostic: "GATEWAY_PROVIDER_ORIGIN must be an HTTP or HTTPS origin"},
 		{name: "missing secret", origin: "http://provider.invalid", keyEnv: "G01_TEST_UNSET_KEY", diagnostic: "GATEWAY_PROVIDER_KEY_ENV must name a nonempty environment variable"},
-		{name: "invalid listen address", origin: "http://provider.invalid", addr: sentinel, diagnostic: "unable to bind; check GATEWAY_ADDR"},
+		{name: "invalid listen address", origin: "http://provider.invalid", addr: sentinel, diagnostic: "unable to bind GATEWAY_ADDR: invalid address"},
+		{name: "occupied listen address", origin: "http://provider.invalid", diagnostic: "unable to bind GATEWAY_ADDR: address already in use"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			addr := tc.addr
